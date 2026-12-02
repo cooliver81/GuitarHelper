@@ -13,7 +13,7 @@ import { settings } from "../store.js";
 const WINDOW = 2048;
 const HOP = 1024;
 
-let graph = null;   // { stream, source, node, sink, echo }
+let graph = null;   // { stream, source, node, sink, echo, deviceId, info }
 let owner = null;   // { id, onNote, onReading, onStop }
 let cfg = settings();
 let workletLoaded = false;
@@ -39,8 +39,21 @@ export async function startMic(newOwner) {
   }
   owner = newOwner;
   gate.reset();
-  if (graph && graph.echo !== cfg.echoCancellation) teardown();
+  if (graph && (graph.echo !== cfg.echoCancellation || graph.deviceId !== cfg.deviceId)) teardown();
   if (!graph) await setup(ctx);
+}
+
+// What the browser actually opened: { label, channels } (channels: 1, 2 or null if unknown).
+export function micInput() {
+  return graph ? graph.info : null;
+}
+
+// Audio inputs the browser can see. Labels are blank until the page has mic permission.
+export async function listInputs() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+  const all = await navigator.mediaDevices.enumerateDevices();
+  return all.filter((d) => d.kind === "audioinput" && d.deviceId !== "default" && d.deviceId !== "communications")
+    .map((d, i) => ({ id: d.deviceId, label: d.label || `Input ${i + 1}` }));
 }
 
 export function stopMic(id) {
@@ -50,14 +63,25 @@ export function stopMic(id) {
 }
 
 async function setup(ctx) {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: cfg.echoCancellation,
-      noiseSuppression: false,
-      autoGainControl: false,
-      channelCount: { ideal: 2 },
-    },
-  });
+  const audio = {
+    echoCancellation: cfg.echoCancellation,
+    noiseSuppression: false,
+    autoGainControl: false,
+    channelCount: { ideal: 2 },
+  };
+  if (cfg.deviceId) audio.deviceId = { exact: cfg.deviceId };
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio });
+  } catch (e) {
+    // The saved device is unplugged or its id changed: fall back to the default input.
+    if (!cfg.deviceId || (e.name !== "OverconstrainedError" && e.name !== "NotFoundError")) throw e;
+    delete audio.deviceId;
+    stream = await navigator.mediaDevices.getUserMedia({ audio });
+  }
+  const track = stream.getAudioTracks()[0];
+  const ts = track && track.getSettings ? track.getSettings() : {};
+  const info = { label: track ? track.label : "", channels: ts.channelCount || null };
   const source = ctx.createMediaStreamSource(stream);
   // Nodes need a path to the speakers to be processed; this one is silent.
   const sink = ctx.createGain();
@@ -88,7 +112,7 @@ async function setup(ctx) {
   }
   source.connect(node);
   node.connect(sink);
-  graph = { stream, source, node, sink, echo: cfg.echoCancellation };
+  graph = { stream, source, node, sink, echo: cfg.echoCancellation, deviceId: cfg.deviceId, info };
 }
 
 function teardown() {
@@ -109,7 +133,11 @@ function onHop(ch0, ch1, time) {
     ring[i].set(hop, WINDOW - hop.length);
   }
   const ctx = audioContext();
-  const win = pickChannel([ring[0], ring[1]], cfg.channel);
+  // A one-channel stream is up-mixed to two with a silent second channel ("discrete"), so
+  // picking input 2 would mean silence: use the one real channel whatever the setting.
+  const chans = graph && graph.info.channels === 1 ? [ring[0]] : [ring[0], ring[1]];
+  const win = pickChannel(chans, cfg.channel);
+  const levels = chans.map((c) => rms(c));
   const level = rms(win);
   const r = detectPitch(win, ctx.sampleRate, { minRms: cfg.sensitivity });
   const hopMs = (ch0.length / ctx.sampleRate) * 1000;
@@ -120,7 +148,7 @@ function onHop(ch0, ch1, time) {
     const midi = Math.round(exact);
     reading = { freq: r.freq, clarity: r.clarity, midi, cents: (exact - midi) * 100 };
   }
-  owner.onReading && owner.onReading({ ...(reading || {}), level, hasPitch: !!reading, time });
+  owner.onReading && owner.onReading({ ...(reading || {}), level, levels, hasPitch: !!reading, time });
 
   const ev = gate.push(reading, hopMs, time * 1000);
   if (ev && owner && owner.onNote) {

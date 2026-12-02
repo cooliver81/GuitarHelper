@@ -35,6 +35,7 @@ export const SETTINGS_DEFAULTS = {
   sensitivity: 0.01,    // minimum RMS counted as sound
   sustainMs: 120,
   echoCancellation: false,
+  deviceId: "",         // "" = the browser's default input
 };
 
 export function settings() {

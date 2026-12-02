@@ -333,6 +333,12 @@ real use over several days, so the spaced-repetition pacing is untested in pract
 2026-11-17: M9 and M10 reviewed and committed (ed9c010), **not pushed**: waiting for Oliver's go-ahead. 87 unit tests
 pass; the shape walk was also checked for all 11 scales × 12 keys × 5 shapes (660 walks, all correct). Still not
 checked by ear. Next: Step 0 of the Roadmap (push, then two weeks of use and a friction list), then M11.
+2026-12-02: M9 and M10 are pushed and live. Input fix built locally, **not committed or pushed**: an input device
+picker in Mic setup, one-channel streams handled, per-input levels. 87 unit tests pass (no new pure logic). Headless
+Edge with fake devices at 1280 and 390 px: device list, reopen on change, saved choice, no console errors, no
+horizontal scroll. Oliver then tested it with his real interface and guitar: works. Tuner on real guitar
+(dry input) agrees with a DAW's tuner on the open strings, by eye: the first real-guitar check of the detector.
+Not checked yet: backing track and DAW sharing the interface; Changes scoring with a real guitar.
 
 ## Session log
 
@@ -411,3 +417,12 @@ checked by ear. Next: Step 0 of the Roadmap (push, then two weeks of use and a f
   steps; the conclusion is to use the app before building more, then connect the tabs (planner and log), then ear
   training by degree, gap click, call and response, and a CI/detector safety net. Written up as the Roadmap above,
   which replaces the old "Later" list.
+- **2026-12-02 (input fix, first Step 0 friction):** Oliver practises with a two-input interface (mic on input 1,
+  guitar on input 2) running an amp plugin in a DAW, with the app alongside. The mic tools didn't hear the guitar.
+  Causes: (1) the app always used the browser's default input, and Windows' default recording device was a webcam;
+  (2) with `channelInterpretation: "discrete"`, a one-channel stream reaches the worklet as two channels with a silent
+  second one, so "Input 2" would have been silence. Fix in `mic.js` and `setup.js`: device picker (saved, falls back to
+  the default if unplugged), the opened device and its channel count shown, one-channel streams use their only
+  channel whatever the setting, per-input dB levels to find the guitar. Friction items still open: mic scoring
+  doesn't correct for input latency (only output); real-guitar detector check (M15) can use DAW recordings of the
+  interface's dry input as fixtures.
